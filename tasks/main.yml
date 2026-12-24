@@ -200,6 +200,16 @@
             volumes: "{{ docker_grafana_external_volumes | from_yaml }}"
       run_once: true
 
+    - name: Grafana | Wait for swarm service replicas
+      ansible.builtin.command:
+        cmd: docker service ls --filter name={{ grafana_stack_name }}_{{ grafana_container_name }} --format {% raw %}"{{.Replicas}}"{% endraw %}
+      register: _grafana_swarm_replicas
+      until: _grafana_swarm_replicas.stdout.strip() == "1/1"
+      retries: 30
+      delay: 2
+      changed_when: false
+      when: grafana_gitsync_enabled | default(true) | bool
+
 - name: Grafana | Wait for Grafana API to become ready
   ansible.builtin.uri:
     url: "{{ grafana_url }}/api/health"
@@ -207,8 +217,19 @@
     status_code: 200
   register: _grafana_health
   until: _grafana_health.status == 200
-  retries: 15
+  retries: 30
   delay: 3
+  when: grafana_gitsync_enabled | default(true) | bool
+
+- name: Grafana | Confirm Grafana stayed ready after swarm update
+  ansible.builtin.uri:
+    url: "{{ grafana_url }}/api/health"
+    method: GET
+    status_code: 200
+  register: _grafana_health_stable
+  until: _grafana_health_stable.status == 200
+  retries: 10
+  delay: 2
   when: grafana_gitsync_enabled | default(true) | bool
 
 - name: Grafana | Get currently registered GitSync Repositories via API
@@ -222,6 +243,9 @@
       Accept: application/json
     status_code: [200, 404]
   register: _existing_repositories
+  until: _existing_repositories.status in [200, 404]
+  retries: 20
+  delay: 3
   when: grafana_gitsync_enabled | default(true) | bool
 
 - name: Grafana | Calculate desired and stale GitSync Repositories
@@ -247,6 +271,10 @@
     headers:
       Accept: application/json
     status_code: [200, 202, 204, 404]
+  register: _gitsync_delete_result
+  until: _gitsync_delete_result.status in [200, 202, 204, 404]
+  retries: 20
+  delay: 3
   loop: "{{ _current_repo_names | select('match', '^repo-') | difference(_desired_repo_names) | list }}"
   when:
     - grafana_gitsync_enabled | default(true) | bool
@@ -265,6 +293,10 @@
       Content-Type: application/yaml
     body: "{{ lookup('ansible.builtin.template', 'repository_item.j2') }}"
     status_code: [200, 201, 409] # 409 - already registered.
+  register: _gitsync_register_result
+  until: _gitsync_register_result.status in [200, 201, 409]
+  retries: 20
+  delay: 3
   loop: "{{ grafana_sync_dashboards }}"
   when:
     - grafana_gitsync_enabled | default(true) | bool
