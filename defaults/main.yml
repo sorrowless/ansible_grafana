@@ -9,7 +9,7 @@ grafana_data:
   # Docker labels
   docker_labels: []
 
-grafana_docker_image: "grafana/grafana"
+grafana_docker_image: "grafana/grafana:13.4.1"
 grafana_port: "3000"
 grafana_container_port: "3000"
 grafana_ports:
